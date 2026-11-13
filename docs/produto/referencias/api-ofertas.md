@@ -6,7 +6,8 @@
 - Atualizado em 2026-11-04 (plano `docs/produto/planos/atualizar-precos.md`, etapa 3): cada oferta ganha o campo `preco_em` (quando o preço foi confirmado) e há o parâmetro opcional `preco_max_horas`. A `versao` continua 1. Veja "Idade do preço".
 - **Mudança de comportamento em 2026-11-08 (decisão do dono):** sem `preco_max_horas`, a API passa a trazer só ofertas com preço dentro da validade configurada no Etiqueta (`config.preco_validade_horas`, padrão 24 h), a mesma trava do disparo. Antes, sem o parâmetro, saía também oferta de preço velho. `/api/v1/categorias` não mudou. Nenhum campo, parâmetro ou erro é novo. Veja "Idade do preço".
 - **Mudança em 2026-11-11 (plano "Rodar sozinho · Entrega 1" do Achadinho Turbo, `docs/produto/planos/rodar-sozinho-entrega1.md` no repositório dele): a v1 passa a ter uma rota que grava**, `POST /api/v1/amazon/<ASIN>/confirmar-preco`. Ela relê a página de **uma** oferta da Amazon que já está no banco e grava só o preço. As duas rotas `GET` não mudaram e a `versao` continua 1. Veja "`POST /api/v1/amazon/<ASIN>/confirmar-preco`".
-- Resumo: duas rotas só de leitura, `GET /api/v1/ofertas` e `GET /api/v1/categorias`, e uma que relê e grava o preço de uma oferta da Amazon, `POST /api/v1/amazon/<ASIN>/confirmar-preco`, em `http://127.0.0.1:8765` (ou na porta de `ACHADINHOS_PORTA`). Toda oferta sai com **link de afiliado da própria loja**, como está no banco. O consumidor é um processo no mesmo computador (o Achadinho Turbo, em Node), não um navegador.
+- **Mudança em 2026-11-11 (plano "produto-pausado-descarta" do Achadinho Turbo, `docs/produto/planos/produto-pausado-descarta.md` no repositório dele): a v1 ganha uma segunda rota que grava, e esta apaga**, `POST /api/v1/ml/<MLB>/anuncio-inativo`. O Turbo a chama quando o Mercado Livre recusa gerar o link porque o anúncio está pausado ou inativo; o Etiqueta apaga aquela oferta do ML. As outras rotas não mudaram e a `versao` continua 1. Veja "`POST /api/v1/ml/<MLB>/anuncio-inativo`".
+- Resumo: duas rotas só de leitura, `GET /api/v1/ofertas` e `GET /api/v1/categorias`, uma que relê e grava o preço de uma oferta da Amazon, `POST /api/v1/amazon/<ASIN>/confirmar-preco`, e uma que apaga uma oferta do Mercado Livre com o anúncio pausado ou inativo, `POST /api/v1/ml/<MLB>/anuncio-inativo`, em `http://127.0.0.1:8765` (ou na porta de `ACHADINHOS_PORTA`). Toda oferta sai com **link de afiliado da própria loja**, como está no banco. O consumidor é um processo no mesmo computador (o Achadinho Turbo, em Node), não um navegador.
 
 ## Como usar em 1 minuto
 
@@ -30,7 +31,7 @@ Sem `api_token.txt` (ou com token inválido) a v1 fica desligada e responde 503 
 - **Leitura única:** o servidor lê o arquivo uma vez, na subida. Para **trocar** o token, troque o arquivo e **reinicie o `servidor.py`**; depois atualize o valor no consumidor.
 - **Para desligar** a API: apague o arquivo e reinicie. A v1 passa a dar 503.
 - **Onde vai o token:** só no cabeçalho `Authorization: Bearer <token>` (o esquema `Bearer` vale sem diferenciar maiúsculas). **`?token=` na URL não autentica.** Mais de um cabeçalho `Authorization` dá 401. A comparação é em tempo constante (`hmac.compare_digest`).
-- **Nunca** cole o token em conversa de chat, issue, commit, print ou log. O servidor também não o grava: o log de acesso da v1 mostra só o método, a rota e `?(omitida)` no lugar da query, e a mensagem de subida traz só o caminho do arquivo. A rota de confirmação de preço aparece no log sem o ASIN: `POST /api/v1/amazon/(asin)/confirmar-preco`.
+- **Nunca** cole o token em conversa de chat, issue, commit, print ou log. O servidor também não o grava: o log de acesso da v1 mostra só o método, a rota e `?(omitida)` no lugar da query, e a mensagem de subida traz só o caminho do arquivo. A rota de confirmação de preço aparece no log sem o ASIN, `POST /api/v1/amazon/(asin)/confirmar-preco`, e a do anúncio inativo sem o código, `POST /api/v1/ml/(id)/anuncio-inativo`.
 - Se o token vazar, gere outro, troque o arquivo, reinicie e atualize o consumidor.
 
 ## Guardas, na ordem em que valem
@@ -41,12 +42,12 @@ Sem `api_token.txt` (ou com token inválido) a v1 fica desligada e responde 503 
 | 2 | Cabeçalho `Origin` (mesmo a do próprio Etiqueta) ou `Sec-Fetch-Site` presente, que é o que um navegador manda | 403 `a API v1 não aceita pedidos de navegador` |
 | 3 | Sem token válido carregado (API desligada) | 503 `a API v1 está desligada: veja o motivo no log do servidor` |
 | 4 | Sem `Authorization: Bearer <token>` certo | 401 `token ausente ou inválido: envie Authorization: Bearer <token>`, com `WWW-Authenticate: Bearer` |
-| 5 | Método diferente de GET (inclui HEAD e OPTIONS); na rota de confirmação de preço, método diferente de POST | 405 `método não permitido: a API só aceita GET`, com `Allow: GET`; na rota de confirmação, 405 `método não permitido: esta rota só aceita POST`, com `Allow: POST` |
-| 6 | Rota que não é `ofertas`, `categorias` nem `amazon/<ASIN>/confirmar-preco` (inclui ASIN fora do formato) | 404 `rota não encontrada` |
+| 5 | Método diferente de GET (inclui HEAD e OPTIONS); nas rotas de escrita (confirmação de preço e anúncio inativo), método diferente de POST | 405 `método não permitido: a API só aceita GET`, com `Allow: GET`; nas rotas de escrita, 405 `método não permitido: esta rota só aceita POST`, com `Allow: POST` |
+| 6 | Rota que não é `ofertas`, `categorias`, `amazon/<ASIN>/confirmar-preco` nem `ml/<MLB>/anuncio-inativo` (inclui ASIN ou MLB fora do formato) | 404 `rota não encontrada` |
 | 7 | Parâmetro inválido | 400 (veja "Erros") |
 
 - **Sem CORS:** nenhuma resposta da v1 leva `Access-Control-Allow-*` e `OPTIONS` não é liberado (dá 401 ou 405, como qualquer método não aceito). Uma página aberta no navegador não lê a v1, nem com o token.
-- A rota de confirmação de preço tem guardas próprias depois destas (corpo, item e freio): veja a seção dela.
+- As rotas de escrita têm guardas próprias depois destas: a de confirmação de preço (corpo, item e freio) e a do anúncio inativo (corpo e item). Veja a seção de cada uma.
 - O 405 só aparece depois da autenticação: quem não tem o token vê 401 (ou 503), nunca 405.
 - O `fetch` do Node 22 e o `curl` não mandam `Origin` nem `Sec-Fetch-Site`, então passam. Um navegador sempre manda um deles, então é barrado.
 - O servidor só escuta em `127.0.0.1`. Esta API **não** foi pensada para a internet (veja "Limites").
@@ -173,7 +174,7 @@ Não entram na v1: a mensagem pronta (o consumidor monta com o template dele), n
 - **Padrão sem `preco_max_horas` (desde 2026-11-08):** a lista só traz oferta com preço confirmado há no máximo `config.preco_validade_horas` horas (a mesma trava do disparo; padrão 24, de 1 a 168; chave ausente ou valor inválido vale 24). O prazo é lido da config a cada pedido. O consumidor que nunca manda o parâmetro (o Achadinho Turbo) já fica protegido de preço velho. Com banco de antes da migração v3 (sem `preco_em`), a lista vem vazia: na dúvida, o preço é velho.
 - **`preco_max_horas`:** a conta é feita no Etiqueta, com o relógio dele; o consumidor não precisa interpretar a data. A regra de idade é a mesma da trava do disparo. Com o parâmetro, vale o número pedido (1 a 168), **mesmo maior que a validade da config**, para quem quer ver ofertas mais antigas de propósito. Um `preco_em` mais de 5 minutos à frente do relógio do Etiqueta conta como velho (relógio adiantado ou gravação errada não deixam um preço "fresco para sempre").
 - **Com o cursor:** o filtro vale no instante de cada pedido. Uma oferta cujo preço envelhece entre duas páginas some do filtro sem aviso; quando o preço é atualizado, o `atualizado_em` também muda e ela volta a aparecer depois do cursor (deduplique pela `chave`). O `total` também é o do instante.
-- **Sem preço legível na atualização** (item que sumiu da loja, ficou indisponível ou caiu do piso): o item não é regravado, o preço antigo fica e o `preco_em` envelhece. É por isso que a API não apaga nada: o item só deixa de sair na lista quando passa da validade (a da config ou a de `preco_max_horas`).
+- **Sem preço legível na atualização** (item que sumiu da loja, ficou indisponível ou caiu do piso): o item não é regravado, o preço antigo fica e o `preco_em` envelhece. As rotas de leitura e a atualização de preços não apagam nada: o item só deixa de sair na lista quando passa da validade (a da config ou a de `preco_max_horas`). A exceção é a oferta do Mercado Livre que o Turbo pede para tirar porque o anúncio está pausado ou inativo: ela sai do banco na hora, sem ninguém mexer no site (veja "`POST /api/v1/ml/<MLB>/anuncio-inativo`").
 
 ## Paginação
 
@@ -228,13 +229,14 @@ Sempre `{"error": "<frase>"}` (a exceção é o 429 do freio, na tabela). A fras
 
 | Código | Quando | Exemplo de frase |
 |---|---|---|
-| 400 | Corpo na rota de confirmação de preço | `esta rota não aceita corpo` |
+| 400 | Corpo numa rota de escrita (confirmação de preço ou anúncio inativo) | `esta rota não aceita corpo` |
 | 400 | Parâmetro inválido | `parâmetro desconhecido (use cat, loja, q, desconto_min, ordem, limite, cursor, genero, preco_max_horas)`; `o parâmetro limite só pode aparecer uma vez`; `loja deve ser amazon, ml, shopee, sem repetir`; `genero deve ser feminino, masculino, unissex, sem, sem repetir`; `categorias repetidas`; `cada termo de q (separados por vírgula) precisa ter texto`; `desconto_min deve ser um número inteiro de 0 a 99`; `limite deve ser um número inteiro de 1 a 200`; `preco_max_horas deve ser um número inteiro de 1 a 168`; `a ordem aleatoria não existe na API: ela não pagina (use outra ordem)`; `cursor inválido: use o valor de "proximo" da página anterior, com a mesma ordem`; `parâmetros demais`; `a rota categorias não aceita parâmetros` |
 | 401 | Token ausente ou errado (`WWW-Authenticate: Bearer`) | `token ausente ou inválido: envie Authorization: Bearer <token>` |
 | 403 | `Host` não local; pedido de navegador (`Origin` ou `Sec-Fetch-Site`) | `host não permitido`; `a API v1 não aceita pedidos de navegador` |
-| 404 | Rota v1 desconhecida (só depois da autenticação); ASIN fora do formato na rota de confirmação | `rota não encontrada` |
+| 404 | Rota v1 desconhecida (só depois da autenticação); ASIN fora do formato na rota de confirmação; MLB fora do formato na rota do anúncio inativo | `rota não encontrada` |
 | 404 | Confirmação de preço de um ASIN que não é oferta da Amazon no banco | `oferta da Amazon não encontrada` |
-| 405 | Método diferente de GET, depois da autenticação (`Allow: GET`); na rota de confirmação, diferente de POST (`Allow: POST`) | `método não permitido: a API só aceita GET`; `método não permitido: esta rota só aceita POST` |
+| 404 | Anúncio inativo de um MLB que não é oferta do Mercado Livre no banco (inclui a que já foi apagada) | `oferta do Mercado Livre não encontrada` |
+| 405 | Método diferente de GET, depois da autenticação (`Allow: GET`); nas rotas de escrita, diferente de POST (`Allow: POST`) | `método não permitido: a API só aceita GET`; `método não permitido: esta rota só aceita POST` |
 | 429 | Freio da confirmação de preço (`Retry-After`) | não é `{"error"}`: `{"versao": 1, "resultado": "freio", "motivo": ..., "tentar_em_s": N}` |
 | 500 | Falha inesperada | `erro interno na API v1` (o log do servidor traz só o tipo do erro, nunca a mensagem, que pode trazer dados) |
 | 503 | API desligada (sem `api_token.txt` válido) | `a API v1 está desligada: veja o motivo no log do servidor` |
@@ -282,14 +284,14 @@ const { ofertas, proximo, total } = await r.json();
 ## Limites
 
 - **Sem limite de taxa nas rotas `GET`.** Um consumidor local, com token. Se um dia a API sair do computador do dono (VPS), isso e o HTTPS passam a ser requisito. A rota de confirmação de preço é a exceção: tem freio próprio, porque cada pedido abre a página da Amazon.
-- **O token não protege mais que hoje contra outro processo no mesmo computador:** `GET /api/items` (a API da interface) continua aberto a quem não manda `Origin`. O que a v1 ganha é barrar o navegador e ter o contrato pronto para o dia em que o consumidor estiver em outra máquina.
-- **Item apagado some sem aviso:** a API só lista o que existe agora. O consumidor relê a lista a cada execução.
+- **O token não protege mais que hoje contra outro processo no mesmo computador:** a API da interface continua aberta a quem não manda `Origin`, inclusive para ler (`GET /api/items`) e para apagar um item (`DELETE /api/items/<id>`, sem token). A rota do anúncio inativo, que apaga, não abre nada que esse `DELETE` já não permita. O que a v1 ganha é barrar o navegador e ter o contrato pronto para o dia em que o consumidor estiver em outra máquina.
+- **Item apagado some sem aviso:** a API só lista o que existe agora (inclusive a oferta do ML apagada pela rota do anúncio inativo). O consumidor relê a lista a cada execução.
 - **Reclassificar abas** (`migrar_categorias.py`, `classificar_lista.py`) regrava `atualizado_em` de muitos itens; eles reaparecem na ordem `atualizacao`. É esperado: a `chave` evita repetir o envio. Foi o que a migração para as 17 abas fez em 2026-11-04 (veja "Abas").
 - Não existe `GET /api/v1/ofertas/<id>` (rota desconhecida dá 404).
 
 ## `POST /api/v1/amazon/<ASIN>/confirmar-preco`
 
-Relê agora a página de **uma** oferta da Amazon que já está no banco e, com preço legível, grava o preço. O Achadinho Turbo chama logo antes de enviar a oferta. É a mesma leitura do botão "Atualizar preço" do site (`buscar_produto_amazon`) e a mesma classificação do `atualizar_precos.py`. **É a única rota da v1 que grava.** Código: `confirmar_preco_amazon`, `FreioReleitura` e `Handler.despachar_confirmar_preco` em `servidor.py`.
+Relê agora a página de **uma** oferta da Amazon que já está no banco e, com preço legível, grava o preço. O Achadinho Turbo chama logo antes de enviar a oferta. É a mesma leitura do botão "Atualizar preço" do site (`buscar_produto_amazon`) e a mesma classificação do `atualizar_precos.py`. É uma das duas rotas da v1 que gravam (a outra é a do anúncio inativo, que apaga). Código: `confirmar_preco_amazon`, `FreioReleitura` e `Handler.despachar_confirmar_preco` em `servidor.py`.
 
 - **`<ASIN>`:** exatamente 10 caracteres de `A-Z` e `0-9`, conferidos no caminho cru (sem decodificar). Minúsculas, `%xx` ou outro tamanho dão 404 `rota não encontrada`. Outro formato de caminho (`/api/v1/amazon/<ASIN>`, barra a mais) é outra rota da v1: `POST` nela dá 405 com `Allow: GET`.
 - **O que é lido:** `https://www.amazon.com.br/dp/<ASIN>`, **sem tag** (a releitura não pode parecer clique de afiliado). A URL é montada pelo Etiqueta a partir do ASIN; nada vem do cliente. Os redirects passam pela mesma conferência do `/api/fetch` (só hosts da Amazon). **Limites da leitura:** prazo total de 8 s para a leitura inteira, redirects incluídos (conferido a cada redirect e antes de cada bloco de 64 KB da página); cada operação de rede (conexão, cabeçalho, cada bloco) espera no máximo 4 s (depois de um redirect, no máximo o que resta do prazo); página que passa de 4 MB é abandonada. Estourado o prazo ou o teto, a conexão é fechada e a resposta é `falha_rede`, sem gravar nada. Normalmente a resposta sai em até uns 12 s (o prazo mais uma operação que começou antes de ele vencer), dentro dos 15 s em que o Turbo desiste. Três esperas ficam de fora do prazo total e são limitadas só pelos 4 s de cada operação: o cabeçalho de cada resposta, o descarte do corpo de um redirect e a linha de tamanho de uma resposta em pedaços (chunked); uma Amazon que mandasse essas partes byte a byte poderia passar dos 12 s. O `/api/fetch` segue como antes: 30 s por operação, sem prazo total nem teto.
@@ -351,6 +353,47 @@ curl -s -X POST -H @api_cabecalho.txt "http://localhost:8765/api/v1/amazon/<ASIN
 ```
 
 Node 22: `fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, redirect: 'error' })`, sem corpo; leia o corpo inteiro e trate 429 pelo `tentar_em_s`.
+
+## `POST /api/v1/ml/<MLB>/anuncio-inativo`
+
+Apaga do banco **uma** oferta do Mercado Livre cujo anúncio o ML recusou por estar pausado ou inativo. O Achadinho Turbo chama depois que a Central de Afiliados recusa gerar o link daquele anúncio ("must be active"); o Etiqueta não confere o status no ML, confia no pedido autenticado. É a segunda rota da v1 que grava, e a única que apaga. Código: `remover_anuncio_inativo`, `excluir_item` e `Handler.despachar_anuncio_inativo` em `servidor.py`.
+
+- **`<MLB>`:** `MLB` seguido de 6 a 20 dígitos (`MLB[0-9]{6,20}`), conferido no caminho cru (sem decodificar). É o `item_id` da oferta, o mesmo que vem na `chave` (`ml:<MLB>`). Minúsculas, hífen, `%xx`, outro prefixo ou outro tamanho dão 404 `rota não encontrada`. Outro formato de caminho (`/api/v1/ml/<MLB>`, barra a mais) é outra rota da v1: `POST` nela dá 405 com `Allow: GET`.
+- **Sem corpo:** `POST` sem corpo (`Content-Length` ausente ou `0`). Qualquer corpo, ou `Transfer-Encoding`, dá 400 `esta rota não aceita corpo`. Não há parâmetro: uma query (`?...`) é aceita e ignorada, e no log vira `?(omitida)`.
+- **Sem freio:** a remoção é local (não abre o ML) e o Turbo só a pede depois de uma recusa.
+
+**Guardas, na ordem** (as 5 primeiras são as de toda a v1):
+
+| # | Condição | Resposta |
+|---|---|---|
+| 1 | `Host` não local | 403 `host não permitido` |
+| 2 | Pedido de navegador (`Origin` ou `Sec-Fetch-Site`) | 403 `a API v1 não aceita pedidos de navegador` |
+| 3 | API desligada (sem token) | 503 |
+| 4 | Token ausente ou errado | 401, com `WWW-Authenticate: Bearer` |
+| 5 | Método diferente de POST (inclui GET, HEAD e OPTIONS) | 405 `método não permitido: esta rota só aceita POST`, com `Allow: POST` |
+| 6 | MLB fora do formato | 404 `rota não encontrada` |
+| 7 | Corpo não vazio | 400 `esta rota não aceita corpo` |
+| 8 | Não há item com `loja='ml'` e `item_id=<MLB>` (inclui a oferta já apagada e item da Amazon ou da Shopee com o mesmo código) | 404 `oferta do Mercado Livre não encontrada` |
+| 9 | Remoção | 200 `{"versao": 1, "resultado": "removido"}` |
+
+Nenhuma recusa das linhas 1 a 8 apaga nada.
+
+**O que é apagado:** numa transação `BEGIN IMMEDIATE`, o servidor procura a linha com `loja='ml'` e aquele `item_id` e, se achar, apaga a linha de `items` e a correção de público dela (`generos_manuais`), como o botão de excluir do site (`DELETE /api/items/<id>`, que usa o mesmo `excluir_item`). Item da Amazon ou da Shopee nunca é apagado por esta rota, mesmo com o mesmo `item_id`. Falha no meio desfaz tudo (500 `erro interno na API v1`, com só o tipo do erro no log). A resposta nunca traz a mensagem de um erro.
+
+**Consequências para o consumidor:**
+
+- A oferta some do `GET /api/v1/ofertas` e das contagens do `/api/v1/categorias` na hora.
+- O `meli.la` dela se perde. Ela só volta se uma coleta do ML (`ColetaML.coletar`) a achar de novo na busca, e aí o link de afiliado vem de um novo `ColetaML.afiliar()`. `ColetaML.atualizar` e `atualizar_precos.py ml` não inserem item. Anúncio pausado não aparece na busca do ML, então, na prática, ele só volta quando estiver ativo (premissa do plano, não testada na busca real).
+- O 404 `oferta do Mercado Livre não encontrada` é o resultado normal de pedir duas vezes ou de uma oferta que nunca veio do Etiqueta: trate como "nada a fazer".
+- Para desfazer: restaurar um backup do banco (`backup_banco.py`, pasta `backups/`) ou coletar de novo e rodar `ColetaML.afiliar()`.
+
+Exemplo (o dono, no terminal; o arquivo de cabeçalho de "Como usar em 1 minuto"). **Apaga de verdade:** use só com um MLB que você quer tirar do banco.
+
+```
+curl -s -X POST -H @api_cabecalho.txt "http://localhost:8765/api/v1/ml/<MLB>/anuncio-inativo"
+```
+
+Node 22: `fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, redirect: 'error' })`, sem corpo. Etiqueta anterior a esta rota responde 405 com `Allow: GET` (a rota é desconhecida e o POST não é aceito).
 
 ## Guia de encaixe no Achadinho Turbo
 

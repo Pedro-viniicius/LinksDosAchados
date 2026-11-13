@@ -167,7 +167,7 @@ PORTA=8766 node testes/rodar.mjs disparo
 
 ## API para o Achadinho Turbo
 
-O servidor tem uma API para o Achadinho Turbo (no mesmo computador): `GET /api/v1/ofertas` e `GET /api/v1/categorias`, só de leitura, para buscar ofertas, e, desde 11/11/2026, `POST /api/v1/amazon/<ASIN>/confirmar-preco`, a única rota que grava (veja "Confirmar o preço de uma oferta da Amazon", abaixo). Toda oferta sai com link de afiliado da própria loja e com preço dentro da validade (veja "Atualizar os preços"). Ela fica **desligada** até você criar um token; o resto do Etiqueta funciona sem ele. O contrato completo (campos, erros, cursor e o guia de encaixe no Turbo) está em [`docs/produto/referencias/api-ofertas.md`](docs/produto/referencias/api-ofertas.md).
+O servidor tem uma API para o Achadinho Turbo (no mesmo computador): `GET /api/v1/ofertas` e `GET /api/v1/categorias`, só de leitura, para buscar ofertas, e, desde 11/11/2026, duas rotas que gravam: `POST /api/v1/amazon/<ASIN>/confirmar-preco` (veja "Confirmar o preço de uma oferta da Amazon", abaixo) e `POST /api/v1/ml/<MLB>/anuncio-inativo`, que apaga uma oferta do Mercado Livre (veja "Oferta do Mercado Livre com o anúncio pausado", abaixo). Toda oferta sai com link de afiliado da própria loja e com preço dentro da validade (veja "Atualizar os preços"). Ela fica **desligada** até você criar um token; o resto do Etiqueta funciona sem ele. O contrato completo (campos, erros, cursor e o guia de encaixe no Turbo) está em [`docs/produto/referencias/api-ofertas.md`](docs/produto/referencias/api-ofertas.md).
 
 **Ligar:** crie o token e reinicie o servidor. O `api_token.txt` fica ao lado do `servidor.py` e está no `.gitignore`.
 
@@ -199,6 +199,15 @@ O Turbo chama `POST /api/v1/amazon/<ASIN>/confirmar-preco` logo antes de enviar 
 - **Freio** (em memória, zera ao reiniciar o servidor): uma leitura por vez, 3 s entre duas, 60 por hora, 15 min sem ler depois de um captcha ou bloqueio, e nenhuma leitura enquanto uma rodada da Amazon (coleta ou `atualizar_precos.py amazon`) está no ar. Pedido freado recebe 429 com `Retry-After`.
 - **Testar** com uma oferta que você sabe que está no banco (o arquivo de cabeçalho do "Testar" acima): `curl -s -X POST -H @api_cabecalho.txt "http://localhost:8765/api/v1/amazon/<ASIN>/confirmar-preco"`. Um `confirmado` grava o preço novo no banco.
 - O log do servidor mostra a rota sem o ASIN (`POST /api/v1/amazon/(asin)/confirmar-preco`).
+
+### Oferta do Mercado Livre com o anúncio pausado
+
+Quando o Mercado Livre recusa gerar o link de uma oferta porque o anúncio está pausado ou inativo, o Turbo chama `POST /api/v1/ml/<MLB>/anuncio-inativo` e o Etiqueta **apaga** aquela oferta do banco, como o botão de excluir do site (a linha e a correção de público).
+
+- **Só a oferta do Mercado Livre** com aquele código (`MLB` e 6 a 20 dígitos). Um item da Amazon ou da Shopee nunca é apagado por ela. Código que não está no banco dá 404 e não muda nada.
+- **O `meli.la` se perde.** A oferta só volta se uma coleta do ML (`ColetaML.coletar`) a achar de novo, com um novo `ColetaML.afiliar()`. Anúncio pausado não aparece na busca do ML, então, na prática, ela volta quando o anúncio estiver ativo. Para desfazer na hora, restaure um backup (veja "Backup").
+- **Não teste com uma oferta que você quer manter:** a chamada apaga de verdade. Se precisar, `curl -s -X POST -H @api_cabecalho.txt "http://localhost:8765/api/v1/ml/<MLB>/anuncio-inativo"` responde `{"versao": 1, "resultado": "removido"}`.
+- O log do servidor mostra a rota sem o código (`POST /api/v1/ml/(id)/anuncio-inativo`).
 
 ## Backup
 
@@ -690,7 +699,7 @@ read -rs S; ACHADINHOS_SHOPEE_SECRET="$S" ACHADINHOS_SHOPEE_APP_ID=<seu AppID> p
 
 ### O que acontece com o item que sumiu ou mudou
 
-Item que sumiu da busca, ficou indisponível, caiu do piso ou virou usado **não é atualizado nem apagado**: entra no resumo e o preço dele **envelhece**. Passado o prazo, a trava do disparo o tira da fila (e o site o marca "Desatualizado"). Quem decide apagá-lo é você, pelo site. Nada marca nem exclui item em massa nesta entrega.
+Item que sumiu da busca, ficou indisponível, caiu do piso ou virou usado **não é atualizado nem apagado**: entra no resumo e o preço dele **envelhece**. Passado o prazo, a trava do disparo o tira da fila (e o site o marca "Desatualizado"). Quem decide apagá-lo é você, pelo site. A exceção é a oferta do Mercado Livre que o Turbo pede para tirar porque o anúncio está pausado ou inativo: ela sai do banco sem você mexer no site (veja "Oferta do Mercado Livre com o anúncio pausado"). Nada marca nem exclui item em massa nesta entrega.
 
 ### Onde a idade do preço aparece
 

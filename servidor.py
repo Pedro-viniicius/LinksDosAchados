@@ -879,6 +879,58 @@ def asin_da_rota_confirmar(caminho):
     return m.group(1) if RE_ASIN.fullmatch(m.group(1)) else ''
 
 
+# ---------- API v1: anúncio inativo do Mercado Livre (plano produto-pausado-descarta do Achadinho Turbo) ----------
+RE_MLB = re.compile(r'MLB[0-9]{6,20}')
+ERRO_SEM_OFERTA_ML = 'oferta do Mercado Livre não encontrada'
+# Caminho da rota abaixo do prefixo da v1. O grupo é o código cru; só vale se casar RE_MLB (senão, 404).
+RE_ROTA_INATIVO = re.compile(r'ml/([^/]*)/anuncio-inativo')
+ROTA_INATIVO_LOG = 'ml/(id)/anuncio-inativo'
+
+
+def mlb_da_rota_inativo(caminho):
+    """Para o caminho cru: None se não é a rota do anúncio inativo; '' se é, mas o código está fora do formato;
+    senão, o código MLB."""
+    p = prefixo_v1()
+    if not caminho.startswith(p):
+        return None
+    m = RE_ROTA_INATIVO.fullmatch(caminho[len(p):])
+    if not m:
+        return None
+    return m.group(1) if RE_MLB.fullmatch(m.group(1)) else ''
+
+
+def excluir_item(con, iid):
+    """Apaga o item de id `iid` e a correção de público dele (generos_manuais). Não faz commit: quem chama
+    decide a transação. Usado pelo DELETE /api/items/<id> e pela rota do anúncio inativo."""
+    import genero
+    con.execute('DELETE FROM items WHERE id=?', (iid,))
+    genero.definir_manual(con, iid, None, agora())   # apaga a correção do público junto (mesmo commit)
+
+
+def remover_anuncio_inativo(con, mlb):
+    """Apaga a oferta do Mercado Livre `mlb` (anúncio pausado ou inativo, avisado pelo Achadinho Turbo).
+
+    Em BEGIN IMMEDIATE, procura só `loja='ml'`: item da Amazon ou da Shopee com o mesmo item_id nunca é tocado.
+    Achou: excluir_item e commit; devolve 'removido'. Não achou: ErroCliente 404, sem gravar nada. Código fora de
+    RE_MLB levanta ValueError antes de qualquer SQL. Erro no meio desfaz a transação.
+    """
+    if not isinstance(mlb, str) or not RE_MLB.fullmatch(mlb):
+        raise ValueError('código do Mercado Livre inválido')
+    if con.in_transaction:
+        con.commit()
+    con.execute('BEGIN IMMEDIATE')
+    try:
+        linha = con.execute("SELECT id FROM items WHERE loja='ml' AND item_id=?", (mlb,)).fetchone()
+        if linha is None:
+            raise ErroCliente(404, ERRO_SEM_OFERTA_ML)
+        excluir_item(con, linha[0])
+        con.commit()
+    except BaseException:
+        con.rollback()
+        raise
+    return 'removido'
+
+
 # ---------- API v1 de ofertas: token, guarda e log ----------
 def carregar_token_api(caminho):
     """Lê o token da API v1. Devolve (token, motivo); token None quer dizer API desligada.
@@ -937,7 +989,8 @@ def linha_v1_para_log(linha):
     """Linha da requisição da v1 sem nada que o cliente possa ter mandado de segredo.
 
     Fica o método (se for um conhecido), a rota (se for ofertas ou categorias; a de confirmação de preço sem o
-    ASIN, "amazon/(asin)/confirmar-preco"; senão "(outra rota)"), "?(omitida)" no lugar da query e a versão
+    ASIN, "amazon/(asin)/confirmar-preco"; a do anúncio inativo sem o código, "ml/(id)/anuncio-inativo"; senão
+    "(outra rota)"), "?(omitida)" no lugar da query e a versão
     HTTP (se bem formada). Um ?token= mandado por engano, um token no caminho ou numa linha malformada nunca
     chegam ao log.
     """
@@ -950,6 +1003,8 @@ def linha_v1_para_log(linha):
         rota = caminho
     elif asin_da_rota_confirmar(caminho) is not None:
         rota = prefixo + ROTA_CONFIRMAR_LOG
+    elif mlb_da_rota_inativo(caminho) is not None:
+        rota = prefixo + ROTA_INATIVO_LOG
     else:
         rota = prefixo + '(outra rota)'
     versao = partes[-1] if partes and re.fullmatch(r'HTTP/[0-9]\.[0-9]', partes[-1]) else ''
@@ -1037,9 +1092,10 @@ class Handler(SimpleHTTPRequestHandler):
 
         Ordem: navegador (Origin, mesmo a local, ou Sec-Fetch-Site) dá 403; API desligada (sem
         token) dá 503; sem "Authorization: Bearer <token>" certo dá 401 com WWW-Authenticate; método
-        diferente de GET dá 405 (Allow: GET), só depois da autenticação. A exceção é a rota de confirmação
-        de preço (asin_da_rota_confirmar), que só aceita POST (405 com Allow: POST). O token só vale no
-        cabeçalho (?token= não autentica) e é comparado em tempo constante. A v1 nunca leva CORS.
+        diferente de GET dá 405 (Allow: GET), só depois da autenticação. As exceções são as rotas de escrita, a
+        de confirmação de preço (asin_da_rota_confirmar) e a do anúncio inativo (mlb_da_rota_inativo), que só
+        aceitam POST (405 com Allow: POST). O token só vale no cabeçalho (?token= não autentica) e é comparado
+        em tempo constante. A v1 nunca leva CORS.
         """
         if self.headers.get('Origin') is not None or self.headers.get('Sec-Fetch-Site') is not None:
             self.json({'error': 'a API v1 não aceita pedidos de navegador'}, 403); return True
@@ -1050,7 +1106,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.json({'error': 'token ausente ou inválido: envie Authorization: Bearer <token>'}, 401,
                       cabecalhos=[('WWW-Authenticate', 'Bearer')])
             return True
-        if asin_da_rota_confirmar(self._caminho) is not None:
+        if asin_da_rota_confirmar(self._caminho) is not None or mlb_da_rota_inativo(self._caminho) is not None:
             if self.command != 'POST':
                 self.json({'error': 'método não permitido: esta rota só aceita POST'}, 405,
                           cabecalhos=[('Allow', 'POST')])
@@ -1138,8 +1194,8 @@ class Handler(SimpleHTTPRequestHandler):
         """GET autenticado em /api/v1/ vai para api_ofertas.rota. True se a rota era da v1.
 
         O bloquear_v1() já conferiu navegador, token e método. A conexão fica só de leitura
-        (PRAGMA query_only): as rotas GET da v1 nunca gravam (a confirmação de preço tem conexão própria,
-        em despachar_confirmar_preco). ErroApi vira {"error": msg} com o código; erro
+        (PRAGMA query_only): as rotas GET da v1 nunca gravam (as de escrita têm conexão própria, em
+        despachar_confirmar_preco e despachar_anuncio_inativo). ErroApi vira {"error": msg} com o código; erro
         inesperado vira 500 com só o tipo no log (a mensagem do sqlite pode trazer dados).
         """
         if not eh_rota_v1(self._caminho):
@@ -1168,20 +1224,18 @@ class Handler(SimpleHTTPRequestHandler):
         """POST autenticado em /api/v1/amazon/<ASIN>/confirmar-preco. True se a rota era essa.
 
         O bloquear_v1() já conferiu navegador, token e método. Depois: ASIN fora do formato 404 → corpo não
-        vazio 400 → item da Amazon inexistente 404 → freio 429 com Retry-After → leitura (200). É a única rota
-        da v1 com conexão que grava (as outras ficam em query_only). Erro inesperado vira 500 com só o tipo no
-        log, e a linha do log nunca traz o ASIN nem o token (linha_v1_para_log). A resposta nunca traz HTML nem
-        a mensagem de uma exceção.
+        vazio 400 → item da Amazon inexistente 404 → freio 429 com Retry-After → leitura (200). Uma das duas
+        rotas da v1 com conexão que grava (a outra é a do anúncio inativo; as GET ficam em query_only). Erro
+        inesperado vira 500 com só o tipo no log, e a linha do log nunca traz o ASIN nem o token
+        (linha_v1_para_log). A resposta nunca traz HTML nem a mensagem de uma exceção.
         """
         asin = asin_da_rota_confirmar(self._caminho)
         if asin is None:
             return False
         if not asin:
             self.json({'error': 'rota não encontrada'}, 404); return True
-        # sem ler o corpo: a conexão é HTTP/1.0 e fecha depois da resposta
-        tamanhos = self.headers.get_all('Content-Length') or []
-        if self.headers.get('Transfer-Encoding') is not None or any(v.strip() != '0' for v in tamanhos):
-            self.json({'error': 'esta rota não aceita corpo'}, 400); return True
+        if self.recusar_corpo():
+            return True
         import api_ofertas
         con = None
         reservado = resultado = None
@@ -1208,6 +1262,47 @@ class Handler(SimpleHTTPRequestHandler):
         finally:
             if reservado:
                 FREIO_RELEITURA.liberar(resultado)
+            if con is not None:
+                con.close()
+        return True
+
+    def recusar_corpo(self):
+        """Rotas de escrita da v1 sem corpo: Transfer-Encoding ou Content-Length diferente de 0 dá 400 (e True).
+        Não lê o corpo: a conexão é HTTP/1.0 e fecha depois da resposta."""
+        tamanhos = self.headers.get_all('Content-Length') or []
+        if self.headers.get('Transfer-Encoding') is not None or any(v.strip() != '0' for v in tamanhos):
+            self.json({'error': 'esta rota não aceita corpo'}, 400); return True
+        return False
+
+    def despachar_anuncio_inativo(self):
+        """POST autenticado em /api/v1/ml/<MLB>/anuncio-inativo. True se a rota era essa.
+
+        O Achadinho Turbo pede quando o Mercado Livre recusa gerar o link porque o anúncio está pausado ou inativo.
+        O bloquear_v1() já conferiu navegador, token e método. Depois: código fora de RE_MLB 404 → corpo não
+        vazio 400 → remover_anuncio_inativo (só loja ml, em BEGIN IMMEDIATE): 200 {"versao": 1, "resultado":
+        "removido"} ou 404 sem a oferta. Sem freio: a remoção é local. Erro inesperado vira 500 com só o tipo no
+        log, e a linha do log nunca traz o código nem o token (linha_v1_para_log).
+        """
+        mlb = mlb_da_rota_inativo(self._caminho)
+        if mlb is None:
+            return False
+        if not mlb:
+            self.json({'error': 'rota não encontrada'}, 404); return True
+        if self.recusar_corpo():
+            return True
+        import api_ofertas
+        con = None
+        try:
+            con = conectar()
+            resultado = remover_anuncio_inativo(con, mlb)
+        except ErroCliente as e:
+            self.json({'error': e.msg}, e.codigo)
+        except Exception as e:   # noqa: BLE001  só o tipo no log: a mensagem do sqlite pode trazer dados
+            self.log_message('"%s" anúncio inativo falhou: %s', self.requestline, type(e).__name__)
+            self.json({'error': 'erro interno na API v1'}, 500)
+        else:
+            self.json({'versao': api_ofertas.VERSAO, 'resultado': resultado})
+        finally:
             if con is not None:
                 con.close()
         return True
@@ -1274,7 +1369,8 @@ class Handler(SimpleHTTPRequestHandler):
         return self.json({'error': 'rota não encontrada'}, 404)
 
     def do_POST(self):
-        if self.bloquear() or self.despachar_confirmar_preco() or self.despachar_disparo():
+        if (self.bloquear() or self.despachar_confirmar_preco() or self.despachar_anuncio_inativo()
+                or self.despachar_disparo()):
             return
         if self._caminho == '/api/items':
             try:
@@ -1420,13 +1516,11 @@ class Handler(SimpleHTTPRequestHandler):
         m = ROTA_ITEM.match(self._caminho)
         if not m:
             return self.json({'error': 'rota não encontrada'}, 404)
-        import genero
         iid = int(m.group(1))
         if iid > MAX_ID_SQLITE:
             return self.json({'error': 'item não encontrado'}, 404)
         con = conectar()
-        con.execute('DELETE FROM items WHERE id=?', (iid,))
-        genero.definir_manual(con, iid, None, agora())   # apaga a correção do público junto (mesmo commit)
+        excluir_item(con, iid)
         con.commit(); con.close()
         return self.json({'ok': True})
 
