@@ -80,4 +80,4 @@ Se o código novo vai migrar o banco (passo 1 do modo `servico`), faça o backup
 - Nunca leia nem imprima `.env*`, `api_token.txt`, `api_cabecalho.txt` nem o `_chat.txt`; nunca rode `env`, `printenv`, `set` ou `declare -p`.
 - Nunca edite o `achadinhos.db` à mão nem rode coletas (`coletar_*.py`, `coletar_ml.js`) a partir desta skill: elas acessam as lojas de verdade.
 - Não crie `api_token.txt`: sem ele a API v1 do Achadinho Turbo fica desligada (503), e é o dono quem o cria.
-- O Achadinho Turbo (porta 3737) é outro projeto, com a própria skill `rodar_localmente` em `~/Documentos/achadinhoturbo`; não mexa nele daqui.
+- O Achadinho Turbo (porta 3737) é outro projeto, com a própria skill `rodar_localmente` em `~/Documentos/saas/achadinho_turbo`; não mexa nele daqui.
